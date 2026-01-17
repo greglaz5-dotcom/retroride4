@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>RetroRide - Vintage 90s MTB Aggregator</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    body { font-family: 'Inter', sans-serif; background: linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%); min-height: 100vh; }
+    .font-display { font-family: 'Bebas Neue', Impact, sans-serif; }
+    .listing-card { transition: transform 0.2s ease, box-shadow 0.2s ease; }
+    .listing-card:hover { transform: translateY(-4px); box-shadow: 0 12px 40px rgba(255, 107, 53, 0.2); }
+    @keyframes pulse-glow { 0%, 100% { box-shadow: 0 0 5px rgba(0, 180, 162, 0.5); } 50% { box-shadow: 0 0 15px rgba(0, 180, 162, 0.8); } }
+    .modern-badge { animation: pulse-glow 2s ease-in-out infinite; }
+    .skeleton { background: linear-gradient(90deg, rgba(255,255,255,0.1) 25%, rgba(255,255,255,0.2) 50%, rgba(255,255,255,0.1) 75%); background-size: 200% 100%; animation: shimmer 1.5s infinite; }
+    @keyframes shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+  </style>
+</head>
+<body>
+  <div id="app"></div>
+
+  <script>
+    const BRANDS = ['Klein', 'Yeti', 'GT', 'Specialized', 'Trek', 'Ritchey', 'Bontrager', 'Salsa', 'Bridgestone', 'Kona', 'Marin', 'Santa Cruz', 'Rocky Mountain', 'Cannondale', 'Fat Chance', 'Ibis', 'Gary Fisher', 'Schwinn'];
+    const SOURCE_COLORS = { 'eBay': 'bg-red-500', 'Pinkbike': 'bg-pink-500', 'Craigslist': 'bg-purple-600', 'Kleinanzeigen': 'bg-lime-500' };
+
+    let state = {
+      listings: [],
+      loading: true,
+      error: null,
+      filters: { search: '', brand: '', source: '', modernOnly: false, minPrice: '', maxPrice: '' }
+    };
+
+    const demoListings = [
+      { id: 'demo-1', title: '1995 Klein Attitude - Full XTR - Museum Quality', price: 2500, currency: 'USD', location: 'Portland, OR', url: '#', image: null, source: 'eBay', date: new Date().toISOString(), isModernBuild: false },
+      { id: 'demo-2', title: '1993 Yeti ARC AS - Custom Build with Hope Brakes', price: 3200, currency: 'USD', location: 'Boulder, CO', url: '#', image: null, source: 'Pinkbike', date: new Date(Date.now() - 86400000).toISOString(), isModernBuild: true },
+      { id: 'demo-3', title: 'GT Zaskar LE 1996 - All Original', price: 1200, currency: 'USD', location: 'San Francisco', url: '#', image: null, source: 'Craigslist', date: new Date(Date.now() - 172800000).toISOString(), isModernBuild: false },
+      { id: 'demo-4', title: 'Specialized Stumpjumper M2 1994 - Restored with 1x Drivetrain', price: 1800, currency: 'EUR', location: 'Berlin', url: '#', image: null, source: 'Kleinanzeigen', date: new Date(Date.now() - 259200000).toISOString(), isModernBuild: true },
+      { id: 'demo-5', title: 'Ritchey P-23 1991 - Tom Ritchey Signature', price: 4500, currency: 'USD', location: 'Seattle, WA', url: '#', image: null, source: 'eBay', date: new Date(Date.now() - 345600000).toISOString(), isModernBuild: false },
+      { id: 'demo-6', title: '1997 Kona Explosif - Chris King / Paul Components Build', price: 2800, currency: 'USD', location: 'Vancouver', url: '#', image: null, source: 'Pinkbike', date: new Date(Date.now() - 432000000).toISOString(), isModernBuild: true },
+      { id: 'demo-7', title: 'Bridgestone MB-1 1992 - Grant Petersen Era', price: 950, currency: 'USD', location: 'Chicago', url: '#', image: null, source: 'Craigslist', date: new Date(Date.now() - 518400000).toISOString(), isModernBuild: false },
+      { id: 'demo-8', title: 'Fat Chance Yo Eddy 1990 - Purple Ano - Collector Grade', price: 5500, currency: 'USD', location: 'Boston', url: '#', image: null, source: 'eBay', date: new Date(Date.now() - 604800000).toISOString(), isModernBuild: false }
+    ];
+
+    function formatPrice(price, currency) {
+      if (!price) return 'Contact for price';
+      const symbol = currency === 'EUR' ? '€' : currency === 'GBP' ? '£' : '$';
+      return `${symbol}${price.toLocaleString()}`;
+    }
+
+    function formatDate(dateString) {
+      const date = new Date(dateString);
+      const now = new Date();
+      const diffDays = Math.floor((now - date) / (1000 * 60 * 60 * 24));
+      if (diffDays === 0) return 'Today';
+      if (diffDays === 1) return 'Yesterday';
+      if (diffDays < 7) return `${diffDays} days ago`;
+      return date.toLocaleDateString();
+    }
+
+    async function fetchListings() {
+      state.loading = true;
+      render();
+
+      try {
+        const params = new URLSearchParams();
+        if (state.filters.search) params.append('search', state.filters.search);
+        if (state.filters.brand) params.append('brand', state.filters.brand);
+        if (state.filters.source) params.append('source', state.filters.source);
+        if (state.filters.modernOnly) params.append('modernOnly', 'true');
+        if (state.filters.minPrice) params.append('minPrice', state.filters.minPrice);
+        if (state.filters.maxPrice) params.append('maxPrice', state.filters.maxPrice);
+
+        const response = await fetch(`/api/listings?${params}`);
+        if (!response.ok) throw new Error('Failed to fetch');
+        
+        const data = await response.json();
+        state.listings = data.listings || [];
+        state.error = null;
+      } catch (err) {
+        state.error = err.message;
+        state.listings = demoListings;
+      } finally {
+        state.loading = false;
+        render();
+      }
+    }
+
+    function render() {
+      const app = document.getElementById('app');
+      app.innerHTML = `
+        <!-- Header -->
+        <header class="bg-black/30 backdrop-blur-md border-b border-white/10 sticky top-0 z-50">
+          <div class="max-w-7xl mx-auto px-4 py-4">
+            <div class="flex items-center justify-between">
+              <div class="flex items-center gap-3">
+                <div class="w-12 h-12 bg-gradient-to-br from-orange-500 to-teal-500 rounded-lg flex items-center justify-center">
+                  <svg class="w-8 h-8 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <circle cx="5" cy="17" r="3"/><circle cx="19" cy="17" r="3"/>
+                    <path d="M5 17L9 9L19 17M9 9L12 9L19 17"/>
+                  </svg>
+                </div>
+                <div>
+                  <h1 class="font-display text-3xl text-white tracking-wide">RETRORIDE</h1>
+                  <p class="text-xs text-teal-400">90s MTB Aggregator</p>
+                </div>
+              </div>
+              <div class="flex items-center gap-4">
+                <span class="text-white/60 text-sm hidden md:block">${state.listings.length} bikes found</span>
+                <button onclick="handleRefresh()" class="px-4 py-2 bg-orange-500 hover:bg-orange-600 text-white rounded-lg font-medium transition-colors flex items-center gap-2">
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
+                  </svg>
+                  Refresh
+                </button>
+              </div>
+            </div>
+          </div>
+        </header>
+
+        <!-- Filters -->
+        <div class="bg-black/20 backdrop-blur-sm border-b border-white/10">
+          <div class="max-w-7xl mx-auto px-4 py-4">
+            <div class="flex flex-wrap gap-4 items-center">
+              <div class="flex-1 min-w-[200px]">
+                <input type="text" placeholder="Search bikes..." value="${state.filters.search}" onchange="updateFilter('search', this.value)"
+                  class="w-full px-4 py-2 bg-white/10 border border-white/20 rounded-lg text-white placeholder-white/50 focus:outline-none focus:border-teal-400">
+              </div>
+              <select onchange="updateFilter('brand', this.value)" class="px-4 py-2 bg-white/10 border border-white/20 rounded-lg text-white focus:outline-none">
+                <option value="" class="bg-gray-800">All Brands</option>
+                ${BRANDS.map(b => `<option value="${b}" class="bg-gray-800" ${state.filters.brand === b ? 'selected' : ''}>${b}</option>`).join('')}
+              </select>
+              <select onchange="updateFilter('source', this.value)" class="px-4 py-2 bg-white/10 border border-white/20 rounded-lg text-white focus:outline-none">
+                <option value="" class="bg-gray-800">All Sources</option>
+                <option value="eBay" class="bg-gray-800" ${state.filters.source === 'eBay' ? 'selected' : ''}>eBay</option>
+                <option value="Pinkbike" class="bg-gray-800" ${state.filters.source === 'Pinkbike' ? 'selected' : ''}>Pinkbike</option>
+                <option value="Craigslist" class="bg-gray-800" ${state.filters.source === 'Craigslist' ? 'selected' : ''}>Craigslist</option>
+                <option value="Kleinanzeigen" class="bg-gray-800" ${state.filters.source === 'Kleinanzeigen' ? 'selected' : ''}>Kleinanzeigen</option>
+              </select>
+              <div class="flex items-center gap-2">
+                <input type="number" placeholder="Min $" value="${state.filters.minPrice}" onchange="updateFilter('minPrice', this.value)"
+                  class="w-24 px-3 py-2 bg-white/10 border border-white/20 rounded-lg text-white placeholder-white/50 focus:outline-none">
+                <span class="text-white/50">-</span>
+                <input type="number" placeholder="Max $" value="${state.filters.maxPrice}" onchange="updateFilter('maxPrice', this.value)"
+                  class="w-24 px-3 py-2 bg-white/10 border border-white/20 rounded-lg text-white placeholder-white/50 focus:outline-none">
+              </div>
+              <label class="flex items-center gap-2 cursor-pointer">
+                <input type="checkbox" ${state.filters.modernOnly ? 'checked' : ''} onchange="updateFilter('modernOnly', this.checked)"
+                  class="w-4 h-4 rounded border-white/20 bg-white/10 text-teal-500">
+                <span class="text-white text-sm">Modern Builds Only</span>
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <!-- Main Content -->
+        <main class="max-w-7xl mx-auto px-4 py-8">
+          ${state.loading ? renderLoading() : state.listings.length === 0 ? renderEmpty() : renderListings()}
+        </main>
+
+        <!-- Footer -->
+        <footer class="bg-black/30 border-t border-white/10 py-8 mt-12">
+          <div class="max-w-7xl mx-auto px-4 text-center">
+            <p class="text-white/50 text-sm">RetroRide aggregates listings from eBay, Pinkbike, Craigslist, and Kleinanzeigen.</p>
+            <p class="text-white/30 text-xs mt-4">Made for 90s MTB enthusiasts 🚵</p>
+          </div>
+        </footer>
+      `;
+    }
+
+    function renderLoading() {
+      return `<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+        ${[...Array(8)].map(() => `
+          <div class="bg-white/5 rounded-xl overflow-hidden">
+            <div class="h-48 skeleton"></div>
+            <div class="p-4 space-y-3"><div class="h-4 skeleton rounded w-3/4"></div><div class="h-4 skeleton rounded w-1/2"></div></div>
+          </div>
+        `).join('')}
+      </div>`;
+    }
+
+    function renderEmpty() {
+      return `<div class="text-center py-20">
+        <div class="text-6xl mb-4">🔍</div>
+        <h2 class="text-2xl font-bold text-white mb-2">No bikes found</h2>
+        <p class="text-white/60">Try adjusting your filters</p>
+      </div>`;
+    }
+
+    function renderListings() {
+      const stats = ['eBay', 'Pinkbike', 'Craigslist', 'Kleinanzeigen'].map(source => {
+        const count = state.listings.filter(l => l.source === source).length;
+        return `<div class="flex items-center gap-2 bg-white/5 rounded-full px-4 py-2">
+          <span class="w-3 h-3 rounded-full ${SOURCE_COLORS[source]}"></span>
+          <span class="text-white text-sm">${source}: ${count}</span>
+        </div>`;
+      }).join('');
+
+      const cards = state.listings.map(listing => `
+        <a href="${listing.url}" target="_blank" rel="noopener noreferrer"
+           class="listing-card bg-white/5 backdrop-blur-sm rounded-xl overflow-hidden border border-white/10 hover:border-orange-500/50 group">
+          <div class="relative h-48 bg-black/30 overflow-hidden flex items-center justify-center text-6xl">
+            ${listing.image ? `<img src="${listing.image}" alt="${listing.title}" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" onerror="this.style.display='none';this.nextElementSibling.style.display='flex'"><div class="absolute inset-0 items-center justify-center text-6xl hidden">🚵</div>` : '🚵'}
+            <span class="absolute top-3 left-3 px-2 py-1 text-xs font-bold text-white rounded ${SOURCE_COLORS[listing.source]}">${listing.source}</span>
+            ${listing.isModernBuild ? '<span class="modern-badge absolute top-3 right-3 px-2 py-1 text-xs font-bold bg-teal-500 text-white rounded">MODERN BUILD</span>' : ''}
+          </div>
+          <div class="p-4">
+            <h3 class="text-white font-medium line-clamp-2 mb-2 group-hover:text-orange-500 transition-colors">${listing.title}</h3>
+            <div class="flex items-center justify-between">
+              <span class="text-2xl font-bold text-orange-500">${formatPrice(listing.price, listing.currency)}</span>
+            </div>
+            <div class="flex items-center justify-between mt-3 text-sm text-white/50">
+              <span class="flex items-center gap-1">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"/>
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"/>
+                </svg>
+                ${listing.location}
+              </span>
+              <span>${formatDate(listing.date)}</span>
+            </div>
+          </div>
+        </a>
+      `).join('');
+
+      return `
+        <div class="flex flex-wrap gap-4 mb-6">${stats}</div>
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">${cards}</div>
+      `;
+    }
+
+    function updateFilter(key, value) {
+      state.filters[key] = value;
+      fetchListings();
+    }
+
+    async function handleRefresh() {
+      try { await fetch('/api/refresh', { method: 'POST' }); } catch (e) {}
+      fetchListings();
+    }
+
+    // Initial load
+    fetchListings();
+  </script>
+</body>
+</html>
